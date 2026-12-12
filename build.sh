@@ -16,13 +16,18 @@ release=true
 swiftFlags=()
 if [[ "$1" == --local || "$1" == --development ]]; then release=false; fi
 if [[ "$1" == --development ]]; then swiftFlags=(-Xswiftc -DCATBOARD_DEVELOPMENT); fi
-if [[ "$release" == true && "$identity" == - ]]; then
-  echo "Release blocked. Set CATBOARD_SIGN_IDENTITY to a Developer ID Application certificate." >&2
-  exit 1
-fi
-if [[ "$1" == --update && "$previous" == "${PWD}/$output/CatBoard.app" ]]; then
-  echo "Archive the previous release outside the output directory before building." >&2
-  exit 1
+signFlags=()
+if [[ "$release" == true ]]; then
+  if [[ "$identity" == - ]]; then
+    echo "Release blocked. Set CATBOARD_SIGN_IDENTITY to a Developer ID Application certificate." >&2
+    exit 1
+  fi
+  if [[ -e "$output/CatBoard.app" || -L "$output/CatBoard.app" ]]; then
+    echo "Archive the existing release outside the output directory before building." >&2
+    exit 1
+  fi
+  if [[ "$1" == --update ]]; then Tools/check-update.sh "$previous"; fi
+  signFlags=(--timestamp)
 fi
 swift build -c release --cache-path .build/spm "${swiftFlags[@]}"
 stage=$(mktemp -d .build/package.XXXXXX)
@@ -43,14 +48,22 @@ if [[ "$1" == --development ]]; then
 else
   cp local.catboard.Capture.plist "$app/Contents/Library/LaunchDaemons/"
 fi
-codesign --options runtime --force --sign "$identity" "$app"
+codesign --options runtime "${signFlags[@]}" --force --sign "$identity" "$app"
 codesign --verify --strict --verbose "$app"
 
 if [[ "$release" == true ]]; then
-  codesign --verify --strict -R='identifier "local.catboard.CatBoard" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
   if [[ "$1" == --update ]]; then
     Tools/check-update.sh "$previous" "$app"
+  else
+    Tools/check-update.sh "$app"
   fi
+  # Packaging for distribution must never switch the live development install.
+  mkdir -p "$output"
+  mv -n "$app" "$output/CatBoard.app"
+  [[ ! -e "$app" ]] || exit 1
+  rmdir "$stage"
+  echo "Built $output/CatBoard.app for notarization."
+  exit 0
 fi
 if [[ "$1" == --development && "${CATBOARD_STAGE_ONLY:-0}" == 1 ]]; then
   trap - EXIT
