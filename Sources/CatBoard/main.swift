@@ -1,7 +1,10 @@
 import Combine
 import SwiftUI
 
-final class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  func windowWillClose(_ notification: Notification) {
+    if model.testing { model.stop() }
+  }
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let popover = NSPopover()
   let model = Coordinator()
@@ -19,13 +22,18 @@ final class Delegate: NSObject, NSApplicationDelegate {
         app: model,
         settings: { [weak self] in self?.preferences() },
         close: { [weak self] in self?.popover.close() }))
-    model.showTestResult = { [weak self] in self?.preferences() }
     model.feedback = { [weak self] in self?.show($0) }
     subscription = model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in
       self?.update()
     }
     update()
-    if !model.tested || !model.ready { preferences() }
+    if !model.tested || model.helperStatus != .enabled || !model.monitoring || !model.registered
+      || (model.mode == .allPointers && !model.accessibility)
+    {
+      preferences()
+    } else {
+      model.checkAccess()
+    }
   }
 
   func update() {
@@ -36,7 +44,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
       _ in
       NSColor.black.setStroke()
       let path = NSBezierPath(
-        cgPath: Cat().path(in: CGRect(x: 0, y: 0, width: 18, height: 18)).cgPath)
+        cgPath: Cat(asleep: locked).path(in: CGRect(x: 0, y: 0, width: 18, height: 18)).cgPath)
       path.lineWidth = 1.55
       path.lineCapStyle = .round
       path.lineJoinStyle = .round
@@ -50,7 +58,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     icon.isTemplate = true
     item.button?.image = icon
-    item.button?.toolTip = locked ? "CatBoard locked" : model.message ?? "CatBoard"
+    let status =
+      locked
+      ? "CatBoard locked" : model.message ?? (issue ? "Check CatBoard setup" : "CatBoard unlocked")
+    item.button?.toolTip = status
+    item.button?.setAccessibilityLabel(status)
   }
 
   @objc func toggle() {
@@ -64,15 +76,17 @@ final class Delegate: NSObject, NSApplicationDelegate {
   func preferences() {
     popover.close()
     if settings == nil {
-      let content = Preferences(app: model, close: { [weak self] in self?.settings?.orderOut(nil) })
+      let content = SetupWindow(app: model)
       let window = NSWindow(contentViewController: NSHostingController(rootView: content))
       window.styleMask = [.titled, .closable]
-      window.title = "CatBoard Settings"
+      window.title = "CatBoard"
+      window.acceptsMouseMovedEvents = true
+      window.delegate = self
       window.isReleasedWhenClosed = false
       window.center()
       settings = window
     }
-    model.refresh()
+    if !model.needsConfirmation { model.checkAccess() }
     NSApp.activate(ignoringOtherApps: true)
     settings?.makeKeyAndOrderFront(nil)
   }
@@ -93,7 +107,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
     toast.ignoresMouseEvents = true
     toast.hidesOnDeactivate = false
     let view = NSHostingView(
-      rootView: Text(text).font(.headline).padding().background(.regularMaterial, in: Capsule())
+      rootView: HStack(spacing: 10) {
+        Cat(asleep: model.phase == .locked).stroke(
+          style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+        ).foregroundStyle(.teal).frame(width: 22, height: 22)
+        Text(text).font(.system(size: 14, weight: .semibold, design: .rounded))
+      }.padding(.vertical, 12).padding(.horizontal, 18).background(.regularMaterial, in: Capsule())
         .fixedSize())
     toast.contentView = view
     toast.setContentSize(view.fittingSize)

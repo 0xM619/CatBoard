@@ -3,7 +3,11 @@ import IOKit.hid
 import Security
 import SystemConfiguration
 
-let serviceName = "local.catboard.Capture"
+#if CATBOARD_DEVELOPMENT
+  let serviceName = "local.catboard.dev06.Capture"
+#else
+  let serviceName = "local.catboard.Capture"
+#endif
 
 // Both roles use the very same hardened executable. Pin its actual running
 // CodeDirectory hash, including for locally signed builds without a Team ID.
@@ -20,20 +24,46 @@ func localRequirement() -> String? {
   return "cdhash H\"" + hash.map { String(format: "%02x", $0) }.joined() + "\""
 }
 
+// A continuous monotonic clock lets the worker and helper notice a sleep gap
+// even if the UI never received the workspace notification.
+enum SessionClock {
+  static var now: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
+  static func timely(last: Double, now: Double) -> Bool { now >= last && now - last < 2 }
+}
+
+enum HelperIdentity {
+  static let revision = 2
+  static var build: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "test"
+  }
+  static var location: String { Bundle.main.bundleURL.resolvingSymlinksInPath().path }
+  static var registration: String { build + "|" + location + "|" + (localRequirement() ?? "") }
+}
+
 @objc protocol DevicePort {
-  func begin(_ data: Data, reply: @escaping (Int32, String) -> Void)
-  func pulse(_ reply: @escaping (Int32, String) -> Void)
+  func check(_ reply: @escaping (Bool, Int, String, String) -> Void)
+  func begin(_ data: Data, reply: @escaping (Int32, String, Double) -> Void)
+  func pulse(_ extend: Bool, reply: @escaping (Int32, String, Double) -> Void)
 }
 
 struct Lease {
+  private let limit: Double
+  mutating func extend(at time: Double) {
+    guard live(time) else { return }
+    expiry = min(limit, expiry + 1800)
+  }
   private(set) var expiry: Double
   private(set) var last: Double
   init?(_ request: Request, now: Double) {
     guard request.unlock.valid, (1...86400).contains(request.seconds) else { return nil }
+    if let key = request.extend {
+      guard key.valid, key != request.unlock, request.seconds >= 60 else { return nil }
+    }
+    limit = now + Double(request.extend == nil ? request.seconds : 86400)
     last = now
     expiry = now + Double(request.seconds)
   }
-  func live(_ now: Double) -> Bool { now < expiry && now - last < 2 }
+  func live(_ now: Double) -> Bool { now < expiry && SessionClock.timely(last: last, now: now) }
   mutating func renew(_ now: Double) -> Bool {
     guard live(now) else { return false }
     last = now
@@ -48,30 +78,37 @@ final class DeviceSession: NSObject, DevicePort {
   var devices = [IOHIDDevice]()
   var keys = Keys()
   var lease: Lease?
+  var extensionKey: Shortcut?
   var unlock = Shortcut.standard
   var outcome: Outcome?
   var detail = ""
   var timer: Timer?
-  var now: Double { ProcessInfo.processInfo.systemUptime }
+  var now: Double { SessionClock.now }
   var foreground: Bool {
     var user: uid_t = 0
     return SCDynamicStoreCopyConsoleUser(nil, &user, nil) != nil && user != 0 && user == uid
   }
   init(uid: uid_t) { self.uid = uid }
 
-  func begin(_ data: Data, reply: @escaping (Int32, String) -> Void) {
+  // No HID open, capture lease, or watchdog changes during onboarding.
+  func check(_ reply: @escaping (Bool, Int, String, String) -> Void) {
+    reply(foreground, HelperIdentity.revision, HelperIdentity.build, HelperIdentity.location)
+  }
+
+  func begin(_ data: Data, reply: @escaping (Int32, String, Double) -> Void) {
     DispatchQueue.main.async { [self] in
       guard outcome == nil, Self.current == nil, foreground, data.count <= 512,
         let request = try? JSONDecoder().decode(Request.self, from: data),
         let interval = Lease(request, now: now)
       else {
-        reply(Outcome.invalid.rawValue, "")
+        reply(Outcome.invalid.rawValue, "", 0)
         return
       }
       Self.current = self
       alarm(3)
       lease = interval
       unlock = request.unlock
+      extensionKey = request.extend
       seize(6)
       if outcome == nil && request.mode == .internalOnly { seize(2) }
       if outcome == nil {
@@ -84,17 +121,24 @@ final class DeviceSession: NSObject, DevicePort {
           }
         }
       }
-      reply(outcome?.rawValue ?? -1, detail)
+      reply(outcome?.rawValue ?? -1, detail, lease?.expiry ?? 0)
     }
   }
 
-  func pulse(_ reply: @escaping (Int32, String) -> Void) {
+  func pulse(_ extend: Bool, reply: @escaping (Int32, String, Double) -> Void) {
     DispatchQueue.main.async { [self] in
       if Self.current === self {
         let time = now
-        if !foreground || lease?.renew(time) != true { finish(.expired) } else { alarm(3) }
+        if !foreground || lease?.renew(time) != true {
+          finish(.expired)
+        } else {
+          if extend { lease?.extend(at: time) }
+          alarm(3)
+        }
       }
-      reply(outcome?.rawValue ?? (Self.current === self ? -1 : Outcome.invalid.rawValue), detail)
+      reply(
+        outcome?.rawValue ?? (Self.current === self ? -1 : Outcome.invalid.rawValue), detail,
+        lease?.expiry ?? 0)
     }
   }
 
@@ -152,9 +196,12 @@ final class DeviceSession: NSObject, DevicePort {
           let usage = Int(IOHIDElementGetUsage(element))
           if owner.keys.update(
             usage, down: IOHIDValueGetIntegerValue(value) != 0,
-            now: owner.now, unlock: owner.unlock)
+            now: owner.now, unlock: owner.unlock, extend: owner.extensionKey)
           {
             owner.finish(.shortcut)
+          } else if owner.keys.requestedExtension {
+            let time = owner.now
+            owner.lease?.extend(at: time)
           }
         }, context)
     }

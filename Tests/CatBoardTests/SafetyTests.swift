@@ -84,11 +84,22 @@ import Testing
   connection.setCodeSigningRequirement(requirement)
   connection.remoteObjectInterface = NSXPCInterface(with: DevicePort.self)
   connection.resume()
+  let reachable: Bool = await withCheckedContinuation { reply in
+    let remote =
+      connection.remoteObjectProxyWithErrorHandler { _ in reply.resume(returning: false) }
+      as! DevicePort
+    remote.check { active, revision, build, path in
+      reply.resume(
+        returning: Setup.Connection.result(
+          foreground: active, revision: revision, build: build, location: path) == .connected)
+    }
+  }
+  #expect(reachable)
   let result: Int32 = await withCheckedContinuation { reply in
     let remote =
       connection.remoteObjectProxyWithErrorHandler { _ in reply.resume(returning: -2) }
       as! DevicePort
-    remote.begin(Data()) { value, _ in reply.resume(returning: value) }
+    remote.begin(Data()) { value, _, _ in reply.resume(returning: value) }
   }
   #expect(result == Outcome.invalid.rawValue)
 }

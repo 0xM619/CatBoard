@@ -31,11 +31,24 @@ struct Shortcut: Codable, Equatable {
 struct Chords: Codable, Equatable {
   var lock = Shortcut.standard
   var separate: Shortcut?
+  var extensionKey: Shortcut?
+  var extend: Shortcut {
+    get {
+      extensionKey ?? [8, 27, 23].map {
+        Shortcut(usage: $0, modifiers: Shortcut.standard.modifiers)
+      }.first { $0 != lock && $0 != unlock }!
+    }
+    set { extensionKey = newValue }
+  }
   var unlock: Shortcut { separate ?? lock }
-  var valid: Bool { lock.valid && unlock.valid && separate != lock }
+  var valid: Bool {
+    lock.valid && unlock.valid && separate != lock && extend.valid && extend != unlock
+      && extend != lock
+  }
 }
 
 struct Keys {
+  private(set) var requestedExtension = false
   private var held = Set<Int>()
   private var emergencyStart: TimeInterval?
   private var flags: Int {
@@ -45,7 +58,10 @@ struct Keys {
     }
   }
 
-  mutating func update(_ usage: Int, down: Bool, now: TimeInterval, unlock: Shortcut) -> Bool {
+  mutating func update(
+    _ usage: Int, down: Bool, now: TimeInterval, unlock: Shortcut, extend: Shortcut? = nil
+  ) -> Bool {
+    requestedExtension = false
     if down {
       guard held.insert(usage).inserted else { return false }
     } else {
@@ -56,6 +72,7 @@ struct Keys {
     } else {
       emergencyStart = nil
     }
+    requestedExtension = down && usage == extend?.usage && flags == extend?.modifiers
     return down && usage == unlock.usage && flags == unlock.modifiers
   }
 
@@ -65,9 +82,10 @@ struct Keys {
   }
 }
 
-enum Mode: String, Codable { case internalOnly, allPointers }
+enum Mode: String, Codable { case internalOnly, allPointers, keyboardOnly }
 struct Request: Codable {
   let mode: Mode
   let unlock: Shortcut
   let seconds: Int
+  var extend: Shortcut? = nil
 }

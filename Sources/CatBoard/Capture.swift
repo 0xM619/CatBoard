@@ -19,7 +19,7 @@ enum Outcome: Int32 {
     case .disconnected: return "A captured device disconnected."
     case .helper:
       return
-        "Device helper unavailable. Check Login Items & Extensions or re-register the helper in Settings."
+        "Device helper unavailable. In Setup, recheck access and choose Repair helper if it still cannot connect."
     case .invalid: return "Invalid lock request."
     }
   }
@@ -31,11 +31,12 @@ final class Capture {
   let request: Request
   var connection: NSXPCConnection?
   var awaiting = false
+  var pendingExtension = false
   var started = false
   var lastReply = 0.0
   var tap: CFMachPort?
   var deadline = 0.0
-  var now: Double { ProcessInfo.processInfo.systemUptime }
+  var now: Double { SessionClock.now }
 
   init(_ request: Request) { self.request = request }
 
@@ -69,7 +70,7 @@ final class Capture {
 
   func permitted() -> Bool {
     IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-      && (request.mode == .internalOnly || AXIsProcessTrusted())
+      && (request.mode != .allPointers || AXIsProcessTrusted())
   }
 
   func run() -> Never {
@@ -84,16 +85,26 @@ final class Capture {
       guard permitted() else { finish(.permission) }
       connect()
     #else
-      ready()
+      guard var simulated = Lease(request, now: now) else { finish(.invalid) }
+      publish(simulated.expiry)
     #endif
 
+    var lastTick = now
     var nextCheck = now + 1
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [self] _ in
+      guard SessionClock.timely(last: lastTick, now: now) else { finish(.expired) }
+      lastTick = now
       heartbeat()
       if started && now >= deadline { finish(.expired) }
       #if !SIMULATED_CAPTURE
         if now - lastReply > 2 { finish(.helper) }
         if started && !awaiting && now - lastReply >= 0.15 { send(begin: false) }
+      #else
+        if pendingExtension {
+          pendingExtension = false
+          simulated.extend(at: now)
+          publish(simulated.expiry)
+        }
       #endif
       if now >= nextCheck {
         #if !SIMULATED_CAPTURE
@@ -110,15 +121,26 @@ final class Capture {
   private func heartbeat(initial: Bool = false) {
     var buffer = [UInt8](repeating: 0, count: 64)
     let count = read(STDIN_FILENO, &buffer, 64)
-    if count > 0 { alarm(3) } else if initial || count == 0 || errno != EAGAIN { finish(.expired) }
+    if count > 0 {
+      if started && request.extend != nil && buffer.prefix(count).contains(2) {
+        pendingExtension = true
+      }
+      alarm(3)
+    } else if initial || count == 0 || errno != EAGAIN {
+      finish(.expired)
+    }
   }
 }
 
 extension Capture {
-  func ready() {
+  // The helper owns expiry. Forward only acknowledged monotonic deadlines.
+  func publish(_ expiry: Double) {
+    guard expiry.isFinite, expiry > now else { finish(.expired) }
+    guard expiry != deadline else { return }
     started = true
-    deadline = now + Double(request.seconds)
-    FileHandle.standardOutput.write(Data([1]))
+    deadline = expiry
+    var bits = expiry.bitPattern.littleEndian
+    FileHandle.standardOutput.write(withUnsafeBytes(of: &bits) { Data($0) })
   }
 
   func connect() {
@@ -126,6 +148,8 @@ extension Capture {
     let link = NSXPCConnection(machServiceName: serviceName, options: .privileged)
     link.setCodeSigningRequirement(requirement)
     link.remoteObjectInterface = NSXPCInterface(with: DevicePort.self)
+    link.interruptionHandler = { [weak self] in DispatchQueue.main.async { self?.finish(.helper) } }
+    link.invalidationHandler = { [weak self] in DispatchQueue.main.async { self?.finish(.helper) } }
     connection = link
     link.resume()
     lastReply = now
@@ -139,22 +163,24 @@ extension Capture {
       }) as? DevicePort
     else { finish(.helper) }
     awaiting = true
-    let receive: (Int32, String) -> Void = { [self] code, detail in
+    let receive: (Int32, String, Double) -> Void = { [self] code, detail, expiry in
       DispatchQueue.main.async { [self] in
         guard code == -1 else { finish(Outcome(rawValue: code) ?? .helper, error: detail) }
         lastReply = now
         awaiting = false
         if begin {
           if request.mode == .allPointers { filterPointers() }
-          ready()
         }
+        publish(expiry)
       }
     }
     if begin {
       guard let data = try? JSONEncoder().encode(request) else { finish(.invalid) }
       port.begin(data, reply: receive)
     } else {
-      port.pulse(receive)
+      let extend = pendingExtension
+      pendingExtension = false
+      port.pulse(extend, reply: receive)
     }
   }
 }

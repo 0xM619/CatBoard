@@ -3,7 +3,7 @@ import Carbon
 final class HotKeys {
   enum Action: UInt32 {
     case toggle = 1
-    case unlock, emergency
+    case unlock, emergency, extend
   }
   private var registrations: [EventHotKeyRef] = []
   private var handler: EventHandlerRef?
@@ -40,7 +40,9 @@ final class HotKeys {
   func register(_ chords: Chords) -> Bool {
     clear()
     guard chords.valid, handler != nil else { return false }
-    var entries: [(Shortcut, Action)] = [(chords.lock, .toggle), (.emergency, .emergency)]
+    var entries: [(Shortcut, Action)] = [
+      (chords.extend, .extend), (chords.lock, .toggle), (.emergency, .emergency),
+    ]
     if let separate = chords.separate { entries.append((separate, .unlock)) }
     for (shortcut, action) in entries {
       var ref: EventHotKeyRef?

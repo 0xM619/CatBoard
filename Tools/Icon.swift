@@ -30,14 +30,9 @@ import SwiftUI
           CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil)!,
           start: CGPoint(x: 300, y: 920), end: CGPoint(x: 650, y: 100),
           options: [.drawsAfterEndLocation, .drawsBeforeStartLocation])
-        context.translateBy(x: 192, y: 832)
-        context.scaleBy(x: 1, y: -1)
-        context.setStrokeColor(NSColor.white.cgColor)
-        context.setLineWidth(48)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.addPath(Cat().path(in: CGRect(x: 0, y: 0, width: 640, height: 640)).cgPath)
-        context.strokePath()
+        context.translateBy(x: 106, y: 793)
+        context.scaleBy(x: 5.05, y: -5.05)
+        Tabby.draw(context, asleep: false)
         let data = NSBitmapImageRep(cgImage: context.makeImage()!).representation(
           using: .png, properties: [:])!
         let suffix = scale == 1 ? "" : "@2x"
