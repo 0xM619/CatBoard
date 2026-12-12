@@ -6,14 +6,14 @@ cd "${0:A:h:h}"
 candidate=${1:A}
 output=${2:A}
 link=/Applications/CatBoard.app
-[[ "$candidate" == "$PWD"/.build/package.*/CatBoard.app && "$output" == "$PWD"/dist/* ]] || exit 2
+[[ "$candidate" == "$PWD"/.build/package.*/CatBoard.app && "$output" == "$PWD"/dist/development-* ]] || exit 2
 codesign --verify --strict "$candidate"
 version() { plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"; }
 next=$(version "$candidate")
 target="$output/CatBoard.app"
 mkdir -p "$output"
 old=()
-for bundle in "$PWD"/dist/{local,development,development-*}/CatBoard.app(N) "$target"(N); do
+for bundle in "$PWD"/dist/{development,development-*}/CatBoard.app(N) "$target"(N); do
   [[ -d "$bundle" && ! -L "$bundle" && "${bundle:A}" == "$bundle" ]] || exit 2
   id=$(plutil -extract CFBundleIdentifier raw "$bundle/Contents/Info.plist")
   [[ "$id" == local.catboard.CatBoard || "$id" == local.catboard.dev*.CatBoard ]] || exit 2

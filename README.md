@@ -2,7 +2,37 @@
 
 [Roadmap and release checklist](TODO.md)
 
-A personal macOS 26 menu bar utility for this Apple silicon MacBook. This is a hardware-test build. It always starts unlocked. It is intended for accidental input during playback, not access control.
+A macOS 26 menu bar utility for Apple silicon MacBooks. This is a hardware-test build. It always starts unlocked. It is intended for accidental input during playback, not access control.
+
+## Install from source
+
+Use a Mac account that can write to Applications, with a login keychain and the Xcode command line tools installed. Run `xcode-select --install` if needed. Review the source and scripts before running them. CatBoard uses a privileged helper to block built-in input. Run these commands as your login user, without sudo.
+
+```sh
+git clone https://github.com/0xM619/CatBoard.git
+cd CatBoard
+./install.sh
+```
+
+The first run creates **CatBoard Local Signing** on your Mac, builds the app and verifies it before copying it to **/Applications/CatBoard.app**. If Keychain asks about **codesign** using this key, choose **Allow** for your build. No Developer Program membership, global certificate trust change or shared signing key is needed. The installer does not grant input permissions.
+
+1. Open CatBoard from Applications. Choose **Enable helper** and approve the background item if prompted.
+2. Allow Input Monitoring for this copy. Accessibility is needed only for all-pointer filtering.
+3. Choose **Recheck access**, run the 10-second test and verify input returns. Check your external devices and gestures before enabling longer locks.
+
+### Upgrade from source
+
+Use the same Mac login, keychain and installation path. In the existing app, unlock and choose **Settings → Remove helper and quit** before replacement. This retires the old helper because the app and helper check each other's exact executable hash. Helper approval may be required again. In the checkout, run `git pull --ff-only`, review the changes, then run `./install.sh` again. Reopen the installed copy and repeat setup checks. Report any unexpected privacy prompts. Matching signatures alone cannot prove that macOS retained permissions.
+
+**Migrating from the development link** in this checkout is a one-time exception. Run `./install.sh --prepare` to build without replacing the app. After **Remove helper and quit**, run `./install.sh --migrate` to replace the recognized development link with a verified app and trash the old development copy. Expect fresh preferences and privacy prompts because the bundle ID changes. Other links, unsigned copies and different signing identities are rejected. For a normal prepared local package, use `./install.sh --prepared`.
+
+### Signing and sharing the source
+
+Each user generates their own ten-year code-signing certificate. The setup script creates temporary key material in a private directory, imports the private key as non-exportable into the login Keychain, then deletes the temporary files. It pins the public certificate fingerprint at `~/Library/Application Support/CatBoard/local-signing.sha1`. The SHA-1 fingerprint identifies the certificate for codesign. The certificate is signed using SHA-256. The app's designated requirement binds its bundle ID to that exact certificate. A self-signed certificate can show as untrusted. Leave system trust settings alone.
+
+Keep the key and fingerprint across builds. If the fingerprint file is lost, verify the original **CatBoard Local Signing** certificate against `codesign -d -r- /Applications/CatBoard.app` and `security find-identity -p codesigning`. Only restore the matching 40-character uppercase fingerprint. A missing key, new Mac or expired certificate needs a planned migration and potentially new approvals. Never publish private keys, keychains or locally signed app bundles. Share the source and these instructions. Use the separate Developer ID process below for downloadable binaries.
+
+To test locally, run `./install.sh --prepare` and `./Tools/test-install.sh`. The test uses a temporary Applications directory, skips the live process check and signs a second build. It does not launch the app, operate devices or test macOS permissions.
 
 ## CatBoard 0.6.0
 
@@ -49,7 +79,7 @@ Press the lock shortcut again or click Cancel lock during the five-second countd
 
 ## Development
 
-Open Package.swift in Xcode or use the Swift command line tools. Run swift test, then python3 Tools/watchdog.py. The second command compiles a simulation with all device operations disabled. Run `./build.sh --local` to produce `dist/local/CatBoard.app`. This defaults to ad-hoc signing. Keep experimental builds away from the working installation. Quit the existing copy before replacing it. Run the packaged application for privacy and login-item testing.
+Open Package.swift in Xcode or use the Swift command line tools. Run swift test, then python3 Tools/watchdog.py. The second command compiles a simulation with all device operations disabled. Run `./install.sh --prepare` to set up signing and produce `dist/local/CatBoard.app`. Subsequent `./build.sh --local` builds require the pinned identity and never fall back to ad-hoc signing. Keep experimental builds away from the working installation. Quit the existing copy before replacing it. Run the packaged application for privacy and login-item testing.
 
 The UI registers Carbon shortcuts. A temporary unprivileged worker requests a time-limited lease over XPC from the administrator-approved device service. They use separate processes of the same signed executable, enforcing its code hash in both directions. The service accepts only the foreground user, releases on disconnect or two seconds of missed renewals and arms its own three-second alarm while capturing. Only the device service opens HID devices. It handles HID keyboard usages in memory, retains currently held keys and reports the confirmed expiry, status and any capture error to the UI. No key history, analytics or network services. Pointer filtering uses a session event tap only in the opt-in mode.
 
@@ -57,15 +87,15 @@ The UI registers Carbon shortcuts. A temporary unprivileged worker requests a ti
 
 After a successful safety test verify the external shortcut, both emergency holds, media keys, scrolling and desktop gestures, sleep, session change, permission revocation, force quit and recovery after relaunch. Check for stuck modifiers over 100 physical cycles. Play full-screen video for two hours and verify the timer, focus and playback. Measure idle CPU in Activity Monitor (goal below 1%). Simulations do not count as hardware acceptance.
 
-### Replacing local builds
+### Replacing isolated development builds
 
-The packaging script verifies the new signature before moving superseded local packages to Trash. It updates the Applications link when it points to a retired package. A running CatBoard or registered helper blocks replacement. Remove the helper in Settings and quit before switching. Keep the active build at the same path after granting permissions. Release archives kept outside the build output are independent of this cleanup.
+The development packaging script verifies the new signature before moving superseded development packages to Trash. It updates the Applications link when it points to a retired package. A running CatBoard or registered helper blocks replacement. Remove the helper in Settings and quit before switching. Keep the active build at the same path after granting permissions. Release archives kept outside the build output are independent of this cleanup.
 
 ### Isolated development builds
 
 Use `./build.sh --development` to stage a test build in `dist/development-0.6` with separate app and service identifiers. It uses its own preferences and requires independent macOS approvals. Quit the previous version and remove its helper from CatBoard Settings before switching. The 0.6 development build has separate identifiers. Keep the bundle in its final location before enabling the helper. The Applications link points to this working copy. Avoid running both builds at once because they register the same shortcuts. Never distribute this variant as an update.
 
-## Release continuity
+## Developer ID binary distribution
 
 - Run `security find-identity -v -p codesigning` to find a local Developer ID Application identity with its private key. Keep the key in Keychain. Release packaging requests a secure timestamp and leaves the running development app and Applications link alone.
 - Set `CATBOARD_SIGN_IDENTITY` to the Developer ID Application identity for the same Apple team across releases. Keep the bundle ID, installation path and service label stable. Use `./build.sh --first-release` only for the first Developer ID distribution. Existing ad-hoc testers may need to approve the app again during that migration.

@@ -2,3 +2,8 @@
 dist/
 .swiftpm/
 .DS_Store
+*.p12
+*.pfx
+*.pem
+*.key
+*.keychain-db

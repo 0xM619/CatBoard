@@ -17,7 +17,10 @@ swiftFlags=()
 if [[ "$1" == --local || "$1" == --development ]]; then release=false; fi
 if [[ "$1" == --development ]]; then swiftFlags=(-Xswiftc -DCATBOARD_DEVELOPMENT); fi
 signFlags=()
-if [[ "$release" == true ]]; then
+if [[ "$1" == --local ]]; then
+  identity=$(Tools/local-identity.sh)
+  signFlags=(--timestamp=none -r="designated => identifier \"local.catboard.CatBoard\" and certificate leaf = H\"$identity\"")
+elif [[ "$release" == true ]]; then
   if [[ "$identity" == - ]]; then
     echo "Release blocked. Set CATBOARD_SIGN_IDENTITY to a Developer ID Application certificate." >&2
     exit 1
@@ -51,6 +54,28 @@ fi
 codesign --options runtime "${signFlags[@]}" --force --sign "$identity" "$app"
 codesign --verify --strict --verbose "$app"
 
+if [[ "$1" == --local ]]; then
+  Tools/check-local.sh "$app"
+  mkdir -p "$output"
+  [[ ! -L "$output" && ! -L "$output/CatBoard.app" ]] || exit 1
+  target="$output/CatBoard.app"
+  if [[ -e "$target" ]]; then
+    Tools/check-local.sh "$target" "$app"
+    installed=/Applications/CatBoard.app
+    if [[ "${target:A}" == "${installed:A}" ]] || launchctl print system/local.catboard.Capture >/dev/null 2>&1; then
+      echo "Do not overwrite a live local build. See README." >&2; exit 1
+    fi
+    mv "$target" "$stage/previous.app"
+  fi
+  if ! mv "$app" "$target"; then
+    if [[ -d "$stage/previous.app" ]]; then mv "$stage/previous.app" "$target"; fi
+    exit 1
+  fi
+  if [[ -d "$stage/previous.app" ]]; then /usr/bin/trash "$stage/previous.app"; fi
+  rmdir "$stage"
+  echo "Built $target. Use ./install.sh to install."
+  exit 0
+fi
 if [[ "$release" == true ]]; then
   if [[ "$1" == --update ]]; then
     Tools/check-update.sh "$previous" "$app"
