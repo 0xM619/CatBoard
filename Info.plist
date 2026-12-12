@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.catboard.CatBoard</string>
+<key>CFBundleExecutable</key><string>CatBoard</string>
+<key>CFBundleIconFile</key><string>CatBoard.icns</string>
+<key>CFBundleName</key><string>CatBoard</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSInputMonitoringUsageDescription</key><string>Recognize your unlock shortcut on the captured built-in keyboard. No keystrokes are stored.</string>
+</dict></plist>

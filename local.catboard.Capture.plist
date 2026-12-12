@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>local.catboard.Capture</string>
+<key>BundleProgram</key><string>Contents/MacOS/CatBoard</string>
+<key>ProgramArguments</key><array><string>CatBoard</string><string>--device-service</string></array>
+<key>MachServices</key><dict><key>local.catboard.Capture</key><true/></dict>
+</dict></plist>
